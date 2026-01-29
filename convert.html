@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>JSON → Template 工具</title>
+
+  <!-- CodeMirror -->
+  <link
+    rel="stylesheet"
+    href="https://cdn.jsdelivr.net/npm/codemirror@5.65.16/lib/codemirror.css"
+  />
+  <link
+    rel="stylesheet"
+    href="https://cdn.jsdelivr.net/npm/codemirror@5.65.16/theme/eclipse.css"
+  />
+  <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.16/lib/codemirror.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.16/mode/javascript/javascript.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.16/addon/fold/foldcode.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.16/addon/fold/foldgutter.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.16/addon/fold/brace-fold.js"></script>
+
+  <style>
+    body { font-family: Arial, sans-serif; padding: 20px; }
+    input { width: 100%; margin: 6px 0; padding: 8px; }
+    button { padding: 6px 14px; margin: 6px 0; }
+    .block { margin-bottom: 24px; }
+    .CodeMirror { height: 200px; border: 1px solid #ddd; }
+    pre {
+      background: #f6f8fa;
+      padding: 12px;
+      white-space: pre-wrap;
+      position: relative;
+    }
+    .copy-btn {
+      position: absolute;
+      right: 10px;
+      top: 10px;
+      font-size: 12px;
+    }
+    .block{
+       position: relative;
+    }
+  </style>
+</head>
+<body>
+
+<h2>JSON → OpenAI Template 构建工具</h2>
+
+<div class="block">
+  <h3>1️⃣ 输入 JSON</h3>
+<div style="margin-top:10px;">
+  <button onclick="formatJson()">格式化</button>
+  <button onclick="minifyJson()">压缩</button>
+  <button onclick="foldAll()">折叠</button>
+  <button onclick="unfoldAll()">展开</button>
+</div>
+</div>
+  <textarea id="inputJson"></textarea>
+</div>
+
+<div class="block">
+  <h3>2️⃣ 模版信息</h3>
+  <input id="sceneKey" placeholder="sceneKey（用于 Markdown）" />
+  <input id="name" placeholder="name" />
+  <input id="templateId" placeholder="templateId" />
+  <input id="desc" placeholder="desc" />
+</div>
+
+<button onclick="generate()">生成</button>
+
+<div class="block">
+  <h3>✅ Template JSON</h3>
+  <button class="copy-btn" onclick="copyText('outputJson')">复制</button>
+  <pre id="outputJson">
+  </pre>
+</div>
+
+<div class="block">
+  <h3>✅ Markdown</h3>
+  <button class="copy-btn" onclick="copyText('outputMarkdown')">复制</button>
+  <pre id="outputMarkdown">
+  </pre>
+</div>
+
+<script>
+/* ---------------- CodeMirror ---------------- */
+const editor = CodeMirror.fromTextArea(
+  document.getElementById('inputJson'),
+  {
+    mode: "application/json",
+    theme: "eclipse",
+    lineNumbers: true,
+    foldGutter: true,
+    gutters: ["CodeMirror-linenumbers", "CodeMirror-foldgutter"]
+  }
+);
+
+function formatJson() {
+  try {
+    const obj = JSON.parse(editor.getValue());
+    editor.setValue(JSON.stringify(obj, null, 2));
+  } catch (e) {
+    alert("JSON 格式错误：" + e.message);
+  }
+}
+
+function unfoldAll() {
+  editor.operation(() => {
+    for (let i = 0; i < editor.lineCount(); i++) {
+      editor.foldCode({ line: i, ch: 0 }, null, "unfold");
+    }
+  });
+}
+
+
+function foldAll() {
+  editor.operation(() => {
+    for (let i = 0; i < editor.lineCount(); i++) {
+      editor.foldCode({ line: i, ch: 0 });
+    }
+  });
+}
+
+
+
+function minifyJson() {
+  try {
+    const obj = JSON.parse(editor.getValue());
+    editor.setValue(JSON.stringify(obj));
+  } catch (e) {
+    alert("JSON 格式错误：" + e.message);
+  }
+}
+
+
+
+/* ---------------- schema 构建 ---------------- */
+function buildSchema(value) {
+  if (Array.isArray(value)) {
+    return {
+      type: "array",
+      items: value.length ? buildSchema(value[0]) : {}
+    };
+  }
+  if (value === null) return { type: "null" };
+
+  if (typeof value === "object") {
+    const properties = {};
+    const required = [];
+    for (const k in value) {
+      properties[k] = buildSchema(value[k]);
+      required.push(k);
+    }
+    return { type: "object", properties, required };
+  }
+
+  return { type: typeof value };
+}
+
+/* ---------------- 生成 ---------------- */
+function generate() {
+  try {
+    const raw = editor.getValue();
+    const parsed = JSON.parse(raw);
+
+    const sceneKey = document.getElementById('sceneKey').value.trim();
+    const name = document.getElementById('name').value.trim();
+    const templateId = document.getElementById('templateId').value.trim();
+    const desc = document.getElementById('desc').value.trim();
+
+    const templateJson = {
+      templateId,
+      name,
+      desc,
+      dataStruct: buildSchema(parsed)
+    };
+
+    document.getElementById('outputJson').childNodes[0].textContent =
+      JSON.stringify(templateJson, null, 2);
+
+    let md = `- **Scene Key**: \`${sceneKey}\`\n`;
+    md += `- **Template ID**: \`${templateId}\`\n`;
+    md += `- **填充规则**:\n`;
+    Object.keys(parsed).forEach(k => {
+      md += `  - \`${k}\`: **${k}**\n`;
+    });
+
+    document.getElementById('outputMarkdown').childNodes[0].textContent = md;
+
+  } catch (e) {
+    alert('JSON 解析失败：' + e.message);
+  }
+}
+
+/* ---------------- 复制 ---------------- */
+function copyText(id) {
+  const text = document.getElementById(id).innerText;
+  navigator.clipboard.writeText(text).then(() => {
+    alert('已复制');
+  });
+}
+</script>
+
+</body>
+</html>
